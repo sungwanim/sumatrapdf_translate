@@ -95,3 +95,17 @@
 ## Windows shell
 
 Git Bash uses Unix commands and paths. Redirect errors with `2>/dev/null`. `2>nul` creates a reserved Windows filename. Run Windows-native commands in their own shell.
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues on `sungwanim/sumatrapdf_translate`, written in ASD-STE100 English. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default five labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
