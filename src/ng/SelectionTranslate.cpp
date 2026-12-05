@@ -389,8 +389,7 @@ static void FillEngineSelect(TranslateEngine selected) {
     gTranslate.ddEngine.SetItems(items, selIdx);
 }
 
-// ng ignores start for now: the Alt+T shortcut is Windows-only
-void ShowSelectionTranslateDialog(WindowTab* tab, TranslateEngine engineIn, TranslateStart) {
+void ShowSelectionTranslateDialog(WindowTab* tab, TranslateEngine engineIn) {
     if (!tab || !tab->win || !tab->selectionOnPage) {
         return;
     }

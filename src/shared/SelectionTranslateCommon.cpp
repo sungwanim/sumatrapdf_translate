@@ -484,26 +484,61 @@ static void LogTranslation(AIChatBackend backend, Str direction, Str text) {
     logf("selection-translate %s %s: %s\n", BackendLogName(backend), direction, text);
 }
 
-// Builds the Custom AI translation request. Reads gSettings, so call it on the UI thread.
-AIChatAPIRequest* NewCustomAITranslateRequest(Str srcLang, Str dstLang, Str text, Str& error) {
-    // the selected text goes to an external service: honor the admin restrictions
-    if (!IsAIChatAllowed()) {
-        error = str::Dup(Tr("AI features are disabled by the administrator."));
-        return nullptr;
-    }
-    TempStr prompt = BuildTranslationPromptTemp(srcLang, dstLang, text);
-    LogTranslation(AIChatBackend::CustomAPI, StrL(">>> dstLang"), dstLang);
-    LogTranslation(AIChatBackend::CustomAPI, StrL(">>> prompt"), prompt);
-    return AIChatNewAPIRequestSync(prompt, error);
+TranslationJob::~TranslationJob() {
+    str::Free(cmdLine);
+    str::Free(cwd);
 }
 
-// Runs and releases a request from NewCustomAITranslateRequest. Safe on any thread.
-bool RunCustomAITranslateRequest(AIChatAPIRequest* request, Str& msgOut) {
+// Prepares a translation: the CLI command line or the Custom AI request. Reads
+// gSettings, so call it on the UI thread. RunTranslationJob can then run on any thread.
+bool PrepareTranslation(AIChatBackend backend, Str srcLang, Str dstLang, Str text, TranslationJob& job, Str& errorOut) {
+    job.backend = backend;
+    TempStr prompt = BuildTranslationPromptTemp(srcLang, dstLang, text);
+    LogTranslation(backend, StrL(">>> backend"), BackendDisplayName(backend));
+    LogTranslation(backend, StrL(">>> srcLang"), srcLang);
+    LogTranslation(backend, StrL(">>> dstLang"), dstLang);
+    LogTranslation(backend, StrL(">>> prompt"), prompt);
+
+    if (backend == AIChatBackend::CustomAPI) {
+        // the selected text goes to an external service: honor the admin restrictions
+        if (!IsAIChatAllowed()) {
+            errorOut = str::Dup(Tr("AI features are disabled by the administrator."));
+            return false;
+        }
+        job.apiRequest = AIChatNewAPIRequestSync(prompt, errorOut);
+        return job.apiRequest != nullptr;
+    }
+
+    TempStr exePath = FindBackendExecutableTemp(backend);
+    if (len(exePath) == 0) {
+        errorOut = str::Dup(Tr("The selected AI CLI is not installed."));
+        return false;
+    }
+    TempStr cwd = StripTrailingSlashTemp(TranslateTempDirTemp());
+    TempStr cmdLine;
+    if (backend == AIChatBackend::Grok) {
+        cmdLine = BuildGrokTranslateCmdLineTemp(exePath, prompt, cwd);
+    } else if (backend == AIChatBackend::Claude) {
+        cmdLine = BuildClaudeTranslateCmdLineTemp(exePath, prompt);
+    } else if (backend == AIChatBackend::Codex) {
+        cmdLine = BuildCodexTranslateCmdLineTemp(exePath, prompt, cwd);
+    } else if (backend == AIChatBackend::AntiGravity) {
+        cmdLine = BuildAntiGravityTranslateCmdLineTemp(exePath, prompt);
+    }
+    LogTranslation(backend, StrL(">>> cmd"), cmdLine);
+    job.cmdLine = str::Dup(cmdLine);
+    job.cwd = str::Dup(cwd);
+    return true;
+}
+
+static bool RunCustomAIJob(TranslationJob& job, Str& msgOut) {
     Str reply;
     Str error;
+    AIChatAPIRequest* request = job.apiRequest;
+    job.apiRequest = nullptr;
     if (!AIChatRunAPIRequestSync(request, reply, error)) {
         msgOut = error;
-        LogTranslation(AIChatBackend::CustomAPI, StrL("<<< error"), msgOut);
+        LogTranslation(job.backend, StrL("<<< error"), msgOut);
         return false;
     }
     Str trimmed = reply;
@@ -518,47 +553,17 @@ bool RunCustomAITranslateRequest(AIChatAPIRequest* request, Str& msgOut) {
     return true;
 }
 
-static bool RunCustomAITranslation(Str srcLang, Str dstLang, Str text, Str& msgOut) {
-    AIChatAPIRequest* request = NewCustomAITranslateRequest(srcLang, dstLang, text, msgOut);
-    if (!request) {
-        return false;
-    }
-    return RunCustomAITranslateRequest(request, msgOut);
-}
-
-// Runs the backend's CLI on `text` and returns the translation, or an error message, in msgOut.
-bool RunTranslation(AIChatBackend backend, Str srcLang, Str dstLang, Str text, Str& msgOut) {
+// Runs a job from PrepareTranslation and returns the translation, or an error
+// message, in msgOut. Does not read gSettings, so it can run on a worker thread.
+bool RunTranslationJob(TranslationJob& job, Str& msgOut) {
+    AIChatBackend backend = job.backend;
     if (backend == AIChatBackend::CustomAPI) {
-        return RunCustomAITranslation(srcLang, dstLang, text, msgOut);
+        return RunCustomAIJob(job, msgOut);
     }
-    TempStr exePath = FindBackendExecutableTemp(backend);
-    if (len(exePath) == 0) {
-        msgOut = str::Dup(Tr("The selected AI CLI is not installed."));
-        return false;
-    }
-
-    TempStr prompt = BuildTranslationPromptTemp(srcLang, dstLang, text);
-    TempStr cwd = StripTrailingSlashTemp(TranslateTempDirTemp());
-    TempStr cmdLine;
-    if (backend == AIChatBackend::Grok) {
-        cmdLine = BuildGrokTranslateCmdLineTemp(exePath, prompt, cwd);
-    } else if (backend == AIChatBackend::Claude) {
-        cmdLine = BuildClaudeTranslateCmdLineTemp(exePath, prompt);
-    } else if (backend == AIChatBackend::Codex) {
-        cmdLine = BuildCodexTranslateCmdLineTemp(exePath, prompt, cwd);
-    } else if (backend == AIChatBackend::AntiGravity) {
-        cmdLine = BuildAntiGravityTranslateCmdLineTemp(exePath, prompt);
-    }
-
-    LogTranslation(backend, StrL(">>> backend"), BackendDisplayName(backend));
-    LogTranslation(backend, StrL(">>> srcLang"), srcLang);
-    LogTranslation(backend, StrL(">>> dstLang"), dstLang);
-    LogTranslation(backend, StrL(">>> prompt"), prompt);
-    LogTranslation(backend, StrL(">>> cmd"), cmdLine);
 
     str::Builder output;
     str::BuilderReserve(output, 4096);
-    TranslateRun run = RunTranslateCli(cmdLine, cwd, output);
+    TranslateRun run = RunTranslateCli(job.cmdLine, job.cwd, output);
     if (run == TranslateRun::LaunchFailed) {
         msgOut = str::Dup(Tr("Failed to launch the AI CLI."));
         LogTranslation(backend, StrL("<<< error"), msgOut);
@@ -588,6 +593,15 @@ bool RunTranslation(AIChatBackend backend, Str srcLang, Str dstLang, Str text, S
     }
     msgOut = translation.TakeStr();
     return true;
+}
+
+// Prepares and runs a translation on the calling thread.
+bool RunTranslation(AIChatBackend backend, Str srcLang, Str dstLang, Str text, Str& msgOut) {
+    TranslationJob job;
+    if (!PrepareTranslation(backend, srcLang, dstLang, text, job, msgOut)) {
+        return false;
+    }
+    return RunTranslationJob(job, msgOut);
 }
 
 bool EngineIsAI(TranslateEngine engine) {

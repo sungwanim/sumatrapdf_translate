@@ -12239,7 +12239,7 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
             break;
 
         case CmdTranslateSelectionNow:
-            ShowSelectionTranslateDialog(tab, TranslateEngine::Default, TranslateStart::Immediately);
+            ShowTranslateTooltip(tab);
             break;
 
         case CmdTranslateSelectionWithGoogle:
@@ -15798,6 +15798,9 @@ static int RunMessageLoop() {
     MSG msg;
 
     while (GetMessage(&msg, nullptr, 0, 0)) {
+        if (TranslateTooltipPreTranslate(msg)) {
+            continue;
+        }
         if (PreTranslateMessage(msg)) {
             continue;
         }

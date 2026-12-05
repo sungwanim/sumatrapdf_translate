@@ -20,14 +20,14 @@ enum class TranslateEngine {
     CustomAI,
 };
 
-// when translation starts after the Translate dialog opens
-enum class TranslateStart {
-    OnButton,
-    Immediately,
-};
-
-void ShowSelectionTranslateDialog(WindowTab* tab, TranslateEngine engine,
-                                  TranslateStart start = TranslateStart::OnButton);
+void ShowSelectionTranslateDialog(WindowTab* tab, TranslateEngine engine);
+// the translation tooltip of Alt+T; orig only for now
+void ShowTranslateTooltip(WindowTab* tab);
+void CloseTranslateTooltip();
+bool IsTranslateTooltipVisible();
+#if OS_WIN
+bool TranslateTooltipPreTranslate(const MSG& msg);
+#endif
 bool IsSelectionTranslateDialogVisible();
 bool SelectionTranslateOnEnter();
 void CloseSelectionTranslateDialog();

@@ -84,8 +84,16 @@ enum class TranslateRun {
 };
 bool RunTranslation(AIChatBackend backend, Str srcLang, Str dstLang, Str text, Str& msgOut);
 struct AIChatAPIRequest;
-AIChatAPIRequest* NewCustomAITranslateRequest(Str srcLang, Str dstLang, Str text, Str& error);
-bool RunCustomAITranslateRequest(AIChatAPIRequest* request, Str& msgOut);
+// a translation prepared on the UI thread, to run on a worker thread
+struct TranslationJob {
+    AIChatBackend backend = AIChatBackend::None;
+    Str cmdLine;
+    Str cwd;
+    AIChatAPIRequest* apiRequest = nullptr;
+    ~TranslationJob();
+};
+bool PrepareTranslation(AIChatBackend backend, Str srcLang, Str dstLang, Str text, TranslationJob& job, Str& errorOut);
+bool RunTranslationJob(TranslationJob& job, Str& msgOut);
 
 // implemented by each app
 TempStr TranslateTempDirTemp();

@@ -34,6 +34,8 @@
 #include "shared/PdfToolsCommon.h"
 #include "SelectionTranslate.h"
 #include "SelectionTranslateCommon.h"
+#include "CommandAvailability.h"
+#include "SelectionToolbarCommon.h"
 
 //   the selected text, editable
 //   ---------------------------------------------- hairline
@@ -101,17 +103,8 @@ struct SelectionTranslateTaskData {
     // translation thread runs, so remember only its HWND, never the object.
     // OnTranslateDone re-validates the HWND against gSelectionTranslateWnd.
     HWND hwndDlg = nullptr;
-    AIChatBackend backend = AIChatBackend::Grok;
-    Str srcLang;
-    Str dstLang;
-    Str text;
-    // Custom AI: built on the UI thread, which reads gSettings
-    AIChatAPIRequest* apiRequest = nullptr;
-    ~SelectionTranslateTaskData() {
-        str::Free(srcLang);
-        str::Free(dstLang);
-        str::Free(text);
-    }
+    // prepared on the UI thread, which reads gSettings
+    TranslationJob job;
 };
 
 struct SelectionTranslateDoneData {
@@ -389,19 +382,12 @@ void SelectionTranslateWnd::StartTranslation(VirtMouseEvent*) {
 
     auto* task = new SelectionTranslateTaskData();
     task->hwndDlg = hwnd;
-    task->backend = backend;
-    task->srcLang = str::Dup(srcLang);
-    task->dstLang = str::Dup(dstLang);
-    task->text = str::Dup(text);
-    if (backend == AIChatBackend::CustomAPI) {
-        Str error;
-        task->apiRequest = NewCustomAITranslateRequest(srcLang, dstLang, text, error);
-        if (!task->apiRequest) {
-            delete task;
-            OnTranslationFinished(false, error);
-            str::Free(error);
-            return;
-        }
+    Str error;
+    if (!PrepareTranslation(backend, srcLang, dstLang, text, task->job, error)) {
+        delete task;
+        OnTranslationFinished(false, error);
+        str::Free(error);
+        return;
     }
     RunAsync(MkFunc0(SelectionTranslateThread, task), StrL("SelectionTranslate"));
 }
@@ -441,12 +427,7 @@ static void OnTranslateDone(SelectionTranslateDoneData* data) {
 static void SelectionTranslateThread(SelectionTranslateTaskData* data) {
     AutoDelete del(data);
     Str result;
-    bool ok = false;
-    if (data->apiRequest) {
-        ok = RunCustomAITranslateRequest(data->apiRequest, result);
-    } else {
-        ok = RunTranslation(data->backend, data->srcLang, data->dstLang, data->text, result);
-    }
+    bool ok = RunTranslationJob(data->job, result);
     if (!ok && len(result) == 0) {
         result = str::Dup(Tr("Translation failed."));
     }
@@ -640,7 +621,7 @@ bool SelectionTranslateWnd::Create(HWND owner, Str selText, Str title) {
     return true;
 }
 
-void ShowSelectionTranslateDialog(WindowTab* tab, TranslateEngine engineIn, TranslateStart start) {
+void ShowSelectionTranslateDialog(WindowTab* tab, TranslateEngine engineIn) {
     if (!tab || !tab->win || !tab->selectionOnPage) {
         return;
     }
@@ -686,7 +667,243 @@ void ShowSelectionTranslateDialog(WindowTab* tab, TranslateEngine engineIn, Tran
 
     gSelectionTranslateWnd = wnd;
     HwndToForeground(wnd->hwnd);
-    if (start == TranslateStart::Immediately) {
-        wnd->StartTranslation();
+}
+
+// --- translation tooltip: a small popup above the selection (Alt+T) ---
+
+static const WCHAR* kTranslateTooltipClass = L"SUMATRA_PDF_TRANSLATE_TOOLTIP";
+static const Str kTooltipProgress = StrL("\xE2\x80\xA6"); // "…"
+constexpr int kTooltipMaxDx = 360;
+constexpr int kTooltipPad = 6;
+constexpr int kTooltipGap = 6;
+
+struct TranslateTooltip {
+    HWND hwnd = nullptr;
+    HWND hwndFrame = nullptr;
+    // selection in screen coordinates, to place the tooltip
+    Rect anchor;
+    // a newer Alt+T or a close makes the result of an older translation stale
+    int requestId = 0;
+};
+
+static TranslateTooltip gTooltip;
+
+struct TooltipTaskData {
+    int requestId = 0;
+    AIChatBackend backend = AIChatBackend::None;
+    TranslationJob job;
+};
+
+struct TooltipDoneData {
+    int requestId = 0;
+    AIChatBackend backend = AIChatBackend::None;
+    bool ok = false;
+    Str msg;
+    ~TooltipDoneData() { str::Free(msg); }
+};
+
+static HFONT TooltipFont() {
+    return GetAppFont()->GetHFont();
+}
+
+static LRESULT CALLBACK WndProcTranslateTooltip(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_MOUSEACTIVATE) {
+        return MA_NOACTIVATE;
     }
+    if (msg != WM_PAINT) {
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    PAINTSTRUCT ps;
+    HDC hdc = BeginPaint(hwnd, &ps);
+    RECT rc;
+    GetClientRect(hwnd, &rc);
+    HBRUSH bg = CreateSolidBrush(ThemeWindowBackgroundColor());
+    FillRect(hdc, &rc, bg);
+    DeleteObject(bg);
+    TempWStr text = HwndGetTextWTemp(hwnd);
+    HGDIOBJ prevFont = SelectObject(hdc, TooltipFont());
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, ThemeWindowTextColor());
+    int pad = DpiScale(kTooltipPad);
+    InflateRect(&rc, -pad, -pad);
+    DrawTextW(hdc, text.s, len(text), &rc, DT_WORDBREAK | DT_NOPREFIX);
+    SelectObject(hdc, prevFont);
+    EndPaint(hwnd, &ps);
+    return 0;
+}
+
+static void RegisterTooltipClass() {
+    static bool registered = false;
+    if (registered) {
+        return;
+    }
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = WndProcTranslateTooltip;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = kTranslateTooltipClass;
+    RegisterClassExW(&wc);
+    registered = true;
+}
+
+// size the tooltip to its text and put it above the anchor, or below when there is no space
+static void LayoutTooltip() {
+    HWND hwnd = gTooltip.hwnd;
+    TempWStr text = HwndGetTextWTemp(hwnd);
+    int pad = DpiScale(kTooltipPad);
+    RECT rcText = {0, 0, DpiScale(kTooltipMaxDx), 0};
+    HDC hdc = GetDC(hwnd);
+    HGDIOBJ prevFont = SelectObject(hdc, TooltipFont());
+    DrawTextW(hdc, text.s, len(text), &rcText, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    SelectObject(hdc, prevFont);
+    ReleaseDC(hwnd, hdc);
+
+    // WS_BORDER adds one pixel on each side
+    int dx = rcText.right + 2 * pad + 2;
+    int dy = rcText.bottom + 2 * pad + 2;
+    Rect a = gTooltip.anchor;
+    int gap = DpiScale(kTooltipGap);
+    Rect work = GetWorkAreaRect(a, gTooltip.hwndFrame);
+    int x = a.x;
+    int y = a.y - gap - dy;
+    if (y < work.y) {
+        y = a.y + a.dy + gap;
+    }
+    x = std::clamp(x, work.x, std::max(work.x, work.x + work.dx - dx));
+    y = std::clamp(y, work.y, std::max(work.y, work.y + work.dy - dy));
+    SetWindowPos(hwnd, HWND_TOP, x, y, dx, dy, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    InvalidateRect(hwnd, nullptr, TRUE);
+}
+
+static void SetTooltipText(Str text) {
+    HwndSetText(gTooltip.hwnd, text);
+    LayoutTooltip();
+}
+
+void CloseTranslateTooltip() {
+    gTooltip.requestId++;
+    if (gTooltip.hwnd) {
+        DestroyWindow(gTooltip.hwnd);
+    }
+    gTooltip.hwnd = nullptr;
+    gTooltip.hwndFrame = nullptr;
+}
+
+bool IsTranslateTooltipVisible() {
+    return gTooltip.hwnd && IsWindowVisible(gTooltip.hwnd);
+}
+
+static void OnTooltipTranslateDone(TooltipDoneData* data) {
+    AutoDelete del(data);
+    if (data->requestId != gTooltip.requestId || !IsTranslateTooltipVisible()) {
+        return;
+    }
+    TempStr text = data->ok ? str::DupTemp(data->msg) : FormatTranslationErrorForDisplayTemp(data->backend, data->msg);
+    SetTooltipText(text);
+}
+
+static void TooltipTranslateThread(TooltipTaskData* data) {
+    AutoDelete del(data);
+    auto* done = new TooltipDoneData();
+    done->requestId = data->requestId;
+    done->backend = data->backend;
+    done->ok = RunTranslationJob(data->job, done->msg);
+    if (!done->ok && len(done->msg) == 0) {
+        done->msg = str::Dup(Tr("Translation failed."));
+    }
+    uitask::Post(MkFunc0(OnTooltipTranslateDone, done), "TooltipTranslateDone");
+}
+
+// The tooltip needs a translation as text: Google and DeepL open a browser, so
+// fall back to an available AI engine, Claude Code first.
+static TranslateEngine ResolveTooltipEngine() {
+    TranslateEngine engine = ResolveEngine(TranslateEngine::Default);
+    if (EngineIsAI(engine)) {
+        return engine;
+    }
+    if (IsEngineAvailable(TranslateEngine::Claude)) {
+        return TranslateEngine::Claude;
+    }
+    for (TranslateEngine cand : gAllEngines) {
+        if (EngineIsAI(cand) && IsEngineAvailable(cand)) {
+            return cand;
+        }
+    }
+    return TranslateEngine::Default;
+}
+
+// selection bounds in screen coordinates
+static bool SelectionScreenRect(MainWindow* win, Rect& out) {
+    Rect sel;
+    if (!GetSelectionBounds(win, sel)) {
+        return false;
+    }
+    POINT pt = {sel.x, sel.y};
+    ClientToScreen(win->hwndCanvas, &pt);
+    out = Rect(pt.x, pt.y, sel.dx, sel.dy);
+    return true;
+}
+
+void ShowTranslateTooltip(WindowTab* tab) {
+    if (!tab || !tab->win || !HasPermission(Perm::CopySelection)) {
+        return;
+    }
+    MainWindow* win = tab->win;
+    bool isTextOnlySelection = false;
+    TempStr selText = GetSelectedTextTemp(tab, StrL("\n"), isTextOnlySelection);
+    if (str::IsEmptyOrWhiteSpace(selText)) {
+        return;
+    }
+    Rect anchor;
+    if (!SelectionScreenRect(win, anchor)) {
+        return;
+    }
+
+    CloseTranslateTooltip();
+    RegisterTooltipClass();
+    DWORD exStyle = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+    gTooltip.hwnd = CreateWindowExW(exStyle, kTranslateTooltipClass, L"", WS_POPUP | WS_BORDER, 0, 0, 0, 0,
+                                    win->hwndFrame, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!gTooltip.hwnd) {
+        return;
+    }
+    gTooltip.hwndFrame = win->hwndFrame;
+    gTooltip.anchor = anchor;
+    int requestId = ++gTooltip.requestId;
+
+    TranslateEngine engine = ResolveTooltipEngine();
+    if (!EngineIsAI(engine)) {
+        SetTooltipText(
+            Tr("No AI translation engine is available. Install Claude Code, or set up CustomAI in "
+               "Advanced Settings."));
+        return;
+    }
+    SetTooltipText(kTooltipProgress);
+
+    TempStr srcLang = DefaultSourceLanguageTemp();
+    TempStr dstLang = DefaultDestinationLanguageTemp();
+    auto* task = new TooltipTaskData();
+    task->requestId = requestId;
+    task->backend = BackendFromEngine(engine);
+    Str error;
+    if (!PrepareTranslation(task->backend, srcLang, dstLang, selText, task->job, error)) {
+        SetTooltipText(FormatTranslationErrorForDisplayTemp(task->backend, error));
+        str::Free(error);
+        delete task;
+        return;
+    }
+    RunAsync(MkFunc0(TooltipTranslateThread, task), StrL("TooltipTranslate"));
+}
+
+// keys and clicks for the tooltip, before the app's own handling; true if handled
+bool TranslateTooltipPreTranslate(const MSG& msg) {
+    if (!IsTranslateTooltipVisible()) {
+        return false;
+    }
+    if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
+        CloseTranslateTooltip();
+        return true;
+    }
+    return false;
 }
