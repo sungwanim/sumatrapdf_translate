@@ -6,10 +6,10 @@
 // NOT registered in tests/run-almost-all.ts — run directly:
 //   bun tests/ad-hoc-selection-translate.ts [--no-build]
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ControlCommand, runControlCommand } from "./control.ts";
-import { EXE, runStandalone } from "./util.ts";
+import { ControlCommand, runControlCommand, withControlledSumatra } from "./control.ts";
+import { EXE, runStandalone, tmpPath, writeAppdata } from "./util.ts";
 
 const PHRASE = "In July of last year, Amazon.com reached an important way station.";
 
@@ -266,7 +266,37 @@ async function runBackendTranslation(backend: Backend): Promise<void> {
   }
 }
 
+// Claude Code translation uses TranslateClaudeModel (default haiku), not the chat model
+export async function checkClaudeTranslateModel(): Promise<void> {
+  const claude = BACKENDS.find((b) => b.id === 0)!;
+  if (!isInstalled(claude.exePaths)) {
+    console.log("• skip Claude Code model check: CLI not installed");
+    return;
+  }
+  const appdata = writeAppdata("ad-hoc-translate-model", "ClaudeCode [\n Model = sonnet\n]\n");
+  const log = tmpPath("ad-hoc-translate-model.log");
+  await withControlledSumatra(
+    EXE,
+    (client) => client.request(ControlCommand.TestSelectionTranslate, [claude.id, "English", "Polish", "July"]),
+    ["-appdata", appdata, "-log-to-file", log],
+  );
+  // the log can reach the disk a moment after the app exits
+  let cmd: string | undefined;
+  for (let i = 0; i < 20 && !cmd; i++) {
+    if (existsSync(log)) {
+      cmd = readFileSync(log, "utf-8")
+        .split("\n")
+        .find((l) => l.includes("selection-translate claude >>> cmd"));
+    }
+    if (!cmd) await Bun.sleep(250);
+  }
+  if (!cmd) fail("Claude Code model check: no command line in the log");
+  if (!/--model "?haiku"?\s/.test(cmd)) fail(`Claude Code translation did not use haiku: ${cmd}`);
+  console.log("  ✅ Claude Code translation uses --model haiku");
+}
+
 export async function testit(): Promise<void> {
+  await checkClaudeTranslateModel();
   for (const backend of BACKENDS) {
     await runBackendTranslation(backend);
   }

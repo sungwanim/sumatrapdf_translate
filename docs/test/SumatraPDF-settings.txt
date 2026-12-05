@@ -227,6 +227,7 @@ AIChat [
 
 AIChatSidebarDx = 0
 
+TranslateClaudeModel = haiku
 
 Annotations [
 	HighlightColor = #ffff00

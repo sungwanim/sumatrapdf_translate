@@ -1,5 +1,5 @@
-// The target language of Translate Selection is a user setting: the Advanced
-// Settings dialog shows TranslateToLang when the settings file sets it.
+// The target language and the Claude Code translation model are user settings:
+// the Advanced Settings dialog shows them when the settings file sets them.
 import { rmSync } from "node:fs";
 import { cmdId, runStandalone, writeAppdata } from "./util.ts";
 import { ControlCommand } from "./control.ts";
@@ -7,7 +7,10 @@ import { sleep } from "./winapi.ts";
 import { killAndWait, launchControlled, sendCommandSync } from "./win-automation.ts";
 
 export async function testit(): Promise<void> {
-  const appdata = writeAppdata("translate-target-language", "TranslateToLang = Korean\n");
+  const appdata = writeAppdata(
+    "translate-target-language",
+    "TranslateToLang = Korean\nTranslateClaudeModel = sonnet\n",
+  );
   const { proc, client, frame } = await launchControlled(["-appdata", appdata]);
   try {
     sendCommandSync(frame, cmdId("CmdAdvancedSettings"));
@@ -20,8 +23,8 @@ export async function testit(): Promise<void> {
       if (res[0] !== 2) throw new Error(`translate-target-language: ${out.trim()}`);
       await sleep(50);
     }
-    if (!out.includes("TranslateToLang")) {
-      throw new Error(`Advanced Settings does not show TranslateToLang:\n${out.trim()}`);
+    for (const name of ["TranslateToLang", "TranslateClaudeModel"]) {
+      if (!out.includes(name)) throw new Error(`Advanced Settings does not show ${name}:\n${out.trim()}`);
     }
   } finally {
     client.close();

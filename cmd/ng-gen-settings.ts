@@ -2410,6 +2410,14 @@ const globalPrefs: Field[] = [
     .emptyMeans("the first available engine")
     .internal()
     .ver("3.7"),
+  field(
+    "TranslateClaudeModel",
+    Str,
+    "haiku",
+    "model that Claude Code uses for Translate Selection. The AI chat panel uses ClaudeCode.Model",
+  )
+    .emptyMeans("haiku")
+    .ver("3.7"),
   emptyLine(),
   struct("Annotations", annotations, "default values for annotations in PDF documents").ver("3.3"),
   emptyLine(),
@@ -2600,6 +2608,7 @@ const globalPrefsLayout = [
   "TranslateToLang",
   "TranslateFromLang",
   "TranslateEngine",
+  "TranslateClaudeModel",
   "UiLanguage",
   "VersionToSkip",
   "ChmUI",

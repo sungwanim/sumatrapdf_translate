@@ -1132,6 +1132,9 @@ struct Settings {
     // Build, Claude Code, OpenAI Codex, Antigravity or Custom AI. Custom
     // AI sends the selected text to the provider set in CustomAI
     Str translateEngine;
+    // model that Claude Code uses for Translate Selection. The AI chat
+    // panel uses ClaudeCode.Model
+    Str translateClaudeModel;
     // ISO code of the current UI language
     Str uiLanguage;
     // SumatraPDF won't offer to update to this version again

@@ -376,10 +376,13 @@ static TempStr BuildGrokTranslateCmdLineTemp(Str exePath, Str prompt, Str cwd) {
                QuoteCmdLineArgTemp(model), permsFlag);
 }
 
+static const Str kDefaultTranslateClaudeModel = StrL("haiku");
+
 static TempStr BuildClaudeTranslateCmdLineTemp(Str exePath, Str prompt) {
-    Str model = gSettings->claudeCode.model;
+    // translation has its own model: a word does not need the chat model
+    Str model = gSettings->translateClaudeModel;
     if (str::IsEmptyOrWhiteSpace(model)) {
-        model = StrL("claude-sonnet-4-20250514");
+        model = kDefaultTranslateClaudeModel;
     }
     Str permsFlag = gSettings->claudeCode.skipPermissions ? StrL("--dangerously-skip-permissions") : Str{};
     TempStr sessionId = AIChatGenerateSessionIdTemp();
