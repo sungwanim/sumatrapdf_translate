@@ -676,6 +676,8 @@ static const Str kTooltipProgress = StrL("\xE2\x80\xA6"); // "…"
 constexpr int kTooltipMaxDx = 360;
 constexpr int kTooltipPad = 6;
 constexpr int kTooltipGap = 6;
+constexpr UINT_PTR kTooltipFocusTimerID = 1;
+constexpr UINT kTooltipFocusCheckMs = 250;
 
 struct TranslateTooltip {
     HWND hwnd = nullptr;
@@ -709,6 +711,13 @@ static HFONT TooltipFont() {
 static LRESULT CALLBACK WndProcTranslateTooltip(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_MOUSEACTIVATE) {
         return MA_NOACTIVATE;
+    }
+    // the reader switched to another window or app
+    if (msg == WM_TIMER && wp == kTooltipFocusTimerID) {
+        if (GetForegroundWindow() != gTooltip.hwndFrame) {
+            CloseTranslateTooltip();
+        }
+        return 0;
     }
     if (msg != WM_PAINT) {
         return DefWindowProcW(hwnd, msg, wp, lp);
@@ -870,6 +879,7 @@ void ShowTranslateTooltip(WindowTab* tab) {
     }
     gTooltip.hwndFrame = win->hwndFrame;
     gTooltip.anchor = anchor;
+    SetTimer(gTooltip.hwnd, kTooltipFocusTimerID, kTooltipFocusCheckMs, nullptr);
     int requestId = ++gTooltip.requestId;
 
     TranslateEngine engine = ResolveTooltipEngine();
@@ -896,14 +906,33 @@ void ShowTranslateTooltip(WindowTab* tab) {
     RunAsync(MkFunc0(TooltipTranslateThread, task), StrL("TooltipTranslate"));
 }
 
-// keys and clicks for the tooltip, before the app's own handling; true if handled
+static bool IsModifierKey(WPARAM key) {
+    return key == VK_SHIFT || key == VK_CONTROL || key == VK_MENU || key == VK_LWIN || key == VK_RWIN;
+}
+
+// Keys and clicks for the tooltip, before the app's own handling; true if handled.
+// A click, the wheel or a key other than Ctrl+C can move the text, so they close
+// the tooltip and then do their usual work.
 bool TranslateTooltipPreTranslate(const MSG& msg) {
     if (!IsTranslateTooltipVisible()) {
         return false;
     }
-    if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
-        CloseTranslateTooltip();
+    UINT m = msg.message;
+    bool isKey = m == WM_KEYDOWN || m == WM_SYSKEYDOWN;
+    if (isKey && IsModifierKey(msg.wParam)) {
+        return false;
+    }
+    if (m == WM_KEYDOWN && msg.wParam == 'C' && IsCtrlPressed()) {
+        CopyTextToClipboard(HwndGetTextTemp(gTooltip.hwnd));
         return true;
     }
-    return false;
+    bool isClick = m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || m == WM_MBUTTONDOWN || m == WM_NCLBUTTONDOWN ||
+                   m == WM_NCRBUTTONDOWN;
+    bool isWheel = m == WM_MOUSEWHEEL || m == WM_MOUSEHWHEEL;
+    if (!isKey && !isClick && !isWheel) {
+        return false;
+    }
+    CloseTranslateTooltip();
+    // Esc only closes the tooltip
+    return isKey && msg.wParam == VK_ESCAPE;
 }

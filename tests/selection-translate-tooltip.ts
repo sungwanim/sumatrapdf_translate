@@ -1,5 +1,5 @@
 // Alt+T shows the translation in a tooltip above the selection, not in the
-// Translate dialog. Uses the Custom AI engine with a fake OpenAI-compatible
+// Translate dialog. Ctrl+C copies it; Esc, a click and the wheel close it. Uses the Custom AI engine with a fake OpenAI-compatible
 // server, so no external service is needed.
 //
 // orig only: ng still opens the dialog.
@@ -18,19 +18,31 @@ import {
   isWindowVisible,
   postKeyWithModifier,
   postMessage,
+  setClipboardText,
   sleep,
 } from "./winapi.ts";
 
 const VK_MENU = 0x12;
 const VK_T = 0x54;
 const VK_ESCAPE = 0x1b;
+const VK_C = 0x43;
+const VK_CONTROL = 0x11;
 const WM_KEYDOWN = 0x0100;
+const WM_LBUTTONDOWN = 0x0201;
+const WM_LBUTTONUP = 0x0202;
+const WM_MOUSEWHEEL = 0x020a;
+const kWheelDelta = 120;
 // window class of the translation tooltip
 const kTooltipClass = "SUMATRA_PDF_TRANSLATE_TOOLTIP";
 
 type Rect = { left: number; top: number; right: number; bottom: number };
 
 const tipText = (h: number) => getWindowTextFull(h);
+
+function clipboardText(): string {
+  const r = Bun.spawnSync(["powershell", "-NoProfile", "-Command", "Get-Clipboard"]);
+  return r.stdout.toString();
+}
 
 function findWindow(pid: number, pred: (h: number) => boolean): number {
   let found = 0;
@@ -129,6 +141,23 @@ export async function testit(): Promise<void> {
         throw new Error(`tooltip ${JSON.stringify(r)} is outside the window ${JSON.stringify(f)}`);
       }
 
+      // Ctrl+C copies the translation and keeps the tooltip
+      setClipboardText("before");
+      const releaseCtrl = postKeyWithModifier(frame, VK_C, VK_CONTROL);
+      await sleep(300);
+      releaseCtrl();
+      await waitFor("Ctrl+C did not copy the translation", () => clipboardText().includes("world"), 5000);
+      if (!findTooltip(pid)) throw new Error("selection-translate-tooltip: Ctrl+C closed the tooltip");
+
+      // the wheel, a click and Esc close the tooltip
+      postMessage(frame, WM_MOUSEWHEEL, kWheelDelta << 16, 0);
+      await waitFor("the wheel did not close the tooltip", () => findTooltip(pid) === 0, 3000);
+      await pressAltTUntilTooltip(pid, frame);
+      postMessage(frame, WM_LBUTTONDOWN, 0, 0);
+      postMessage(frame, WM_LBUTTONUP, 0, 0);
+      await waitFor("a click did not close the tooltip", () => findTooltip(pid) === 0, 3000);
+      await client.seedTextSelection(1);
+      await pressAltTUntilTooltip(pid, frame);
       postMessage(frame, WM_KEYDOWN, VK_ESCAPE, 1);
       await waitFor("Esc did not close the tooltip", () => findTooltip(pid) === 0, 3000);
     });
