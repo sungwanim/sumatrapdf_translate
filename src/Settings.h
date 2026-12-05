@@ -1121,14 +1121,16 @@ struct Settings {
     // default) is the standard set. SelectionHandlers with
     // SelectToolbarNameOrSvg still come last
     Str selectionToolbarLayout;
-    // remembered destination language for selection translation; empty
-    // uses OS UI language
+    // target language of Translate Selection, as an English language name
+    // such as Korean. Translate Selection also saves the language selected
+    // in its dialog here
     Str translateToLang;
     // remembered source language for selection translation; empty means
     // Auto
     Str translateFromLang;
     // remembered engine for Translate Selection: Google, DeepL, Grok
-    // Build, Claude Code, OpenAI Codex or Antigravity
+    // Build, Claude Code, OpenAI Codex, Antigravity or Custom AI. Custom
+    // AI sends the selected text to the provider set in CustomAI
     Str translateEngine;
     // ISO code of the current UI language
     Str uiLanguage;

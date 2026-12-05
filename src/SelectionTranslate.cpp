@@ -105,6 +105,8 @@ struct SelectionTranslateTaskData {
     Str srcLang;
     Str dstLang;
     Str text;
+    // Custom AI: built on the UI thread, which reads gSettings
+    AIChatAPIRequest* apiRequest = nullptr;
     ~SelectionTranslateTaskData() {
         str::Free(srcLang);
         str::Free(dstLang);
@@ -198,7 +200,7 @@ TranslateRun RunTranslateCli(Str cmdLine, Str cwd, str::Builder& output) {
     return TranslateRun::Done;
 }
 
-// backend: 0=Claude, 1=Grok, 2=Codex, 3=AntiGravity
+// backend: 0=Claude, 1=Grok, 2=Codex, 3=AntiGravity, 4=Custom AI
 TempStr SelectionTranslateResultTemp(int backend, Str srcLang, Str dstLang, Str text, int* exitCode) {
     AIChatBackend chatBackend = AIChatBackend::Grok;
     if (backend == 0) {
@@ -207,6 +209,8 @@ TempStr SelectionTranslateResultTemp(int backend, Str srcLang, Str dstLang, Str 
         chatBackend = AIChatBackend::Codex;
     } else if (backend == 3) {
         chatBackend = AIChatBackend::AntiGravity;
+    } else if (backend == 4) {
+        chatBackend = AIChatBackend::CustomAPI;
     }
     Str msg;
     bool ok = RunTranslation(chatBackend, srcLang, dstLang, text, msg);
@@ -389,6 +393,16 @@ void SelectionTranslateWnd::StartTranslation(VirtMouseEvent*) {
     task->srcLang = str::Dup(srcLang);
     task->dstLang = str::Dup(dstLang);
     task->text = str::Dup(text);
+    if (backend == AIChatBackend::CustomAPI) {
+        Str error;
+        task->apiRequest = NewCustomAITranslateRequest(srcLang, dstLang, text, error);
+        if (!task->apiRequest) {
+            delete task;
+            OnTranslationFinished(false, error);
+            str::Free(error);
+            return;
+        }
+    }
     RunAsync(MkFunc0(SelectionTranslateThread, task), StrL("SelectionTranslate"));
 }
 
@@ -427,7 +441,12 @@ static void OnTranslateDone(SelectionTranslateDoneData* data) {
 static void SelectionTranslateThread(SelectionTranslateTaskData* data) {
     AutoDelete del(data);
     Str result;
-    bool ok = RunTranslation(data->backend, data->srcLang, data->dstLang, data->text, result);
+    bool ok = false;
+    if (data->apiRequest) {
+        ok = RunCustomAITranslateRequest(data->apiRequest, result);
+    } else {
+        ok = RunTranslation(data->backend, data->srcLang, data->dstLang, data->text, result);
+    }
     if (!ok && len(result) == 0) {
         result = str::Dup(Tr("Translation failed."));
     }
@@ -621,7 +640,7 @@ bool SelectionTranslateWnd::Create(HWND owner, Str selText, Str title) {
     return true;
 }
 
-void ShowSelectionTranslateDialog(WindowTab* tab, TranslateEngine engineIn) {
+void ShowSelectionTranslateDialog(WindowTab* tab, TranslateEngine engineIn, TranslateStart start) {
     if (!tab || !tab->win || !tab->selectionOnPage) {
         return;
     }
@@ -667,4 +686,7 @@ void ShowSelectionTranslateDialog(WindowTab* tab, TranslateEngine engineIn) {
 
     gSelectionTranslateWnd = wnd;
     HwndToForeground(wnd->hwnd);
+    if (start == TranslateStart::Immediately) {
+        wnd->StartTranslation();
+    }
 }

@@ -107,7 +107,7 @@ TranslateRun RunTranslateCli(Str cmdLine, Str cwd, str::Builder& output) {
 
 static bool TranslateDlgTestResult(bool ok, Str text);
 
-// backend: 0=Claude, 1=Grok, 2=Codex, 3=AntiGravity; -1: no translation, the
+// backend: 0=Claude, 1=Grok, 2=Codex, 3=AntiGravity, 4=Custom AI; -1: no translation, the
 // open dialog shows `text` as a result (srcLang "error": as a failure)
 TempStr SelectionTranslateResultTemp(int backend, Str srcLang, Str dstLang, Str text, int* exitCode) {
     if (backend < 0) {
@@ -122,6 +122,8 @@ TempStr SelectionTranslateResultTemp(int backend, Str srcLang, Str dstLang, Str 
         chatBackend = AIChatBackend::Claude;
     } else if (backend == 2) {
         chatBackend = AIChatBackend::Codex;
+    } else if (backend == 4) {
+        chatBackend = AIChatBackend::CustomAPI;
     } else if (backend == 3) {
         chatBackend = AIChatBackend::AntiGravity;
     }
@@ -387,7 +389,8 @@ static void FillEngineSelect(TranslateEngine selected) {
     gTranslate.ddEngine.SetItems(items, selIdx);
 }
 
-void ShowSelectionTranslateDialog(WindowTab* tab, TranslateEngine engineIn) {
+// ng ignores start for now: the Alt+T shortcut is Windows-only
+void ShowSelectionTranslateDialog(WindowTab* tab, TranslateEngine engineIn, TranslateStart) {
     if (!tab || !tab->win || !tab->selectionOnPage) {
         return;
     }

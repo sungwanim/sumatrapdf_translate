@@ -246,6 +246,11 @@ static Accel gPlatformAccelerators[] = {
 static Accel gPlatformAccelerators[] = {
     {{kCtrl | kVirt, VK_OEM_COMMA}, CmdOptions},
 };
+#elif OS_WIN && !defined(SUMATRA_NG)
+// ng does not start the translation on open yet, so it does not get Alt+T
+static Accel gPlatformAccelerators[] = {
+    {{kAlt | kVirt, 'T'}, CmdTranslateSelection},
+};
 #else
 // a zero-length array is not C++
 static Accel gPlatformAccelerators[] = {

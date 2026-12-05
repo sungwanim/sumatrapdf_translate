@@ -17,9 +17,17 @@ enum class TranslateEngine {
     Claude,
     Codex,
     AntiGravity,
+    CustomAI,
 };
 
-void ShowSelectionTranslateDialog(WindowTab* tab, TranslateEngine engine);
+// when translation starts after the Translate dialog opens
+enum class TranslateStart {
+    OnButton,
+    Immediately,
+};
+
+void ShowSelectionTranslateDialog(WindowTab* tab, TranslateEngine engine,
+                                  TranslateStart start = TranslateStart::OnButton);
 bool IsSelectionTranslateDialogVisible();
 bool SelectionTranslateOnEnter();
 void CloseSelectionTranslateDialog();

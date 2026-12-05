@@ -1,0 +1,1 @@
+{"nodes": [{"id": "$graphify-root$_shared_aichatapi_h", "label": "AIChatAPI.h", "file_type": "code", "source_file": "shared/AIChatAPI.h", "source_location": "L1"}], "edges": [], "raw_calls": [], "parse_errors": {"first_error_line": 5, "multiline_error": false}}

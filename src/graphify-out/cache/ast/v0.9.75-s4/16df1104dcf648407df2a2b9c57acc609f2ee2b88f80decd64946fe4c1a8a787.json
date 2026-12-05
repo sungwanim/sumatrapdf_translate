@@ -1,0 +1,1 @@
+{"nodes": [{"id": "pkg_regress", "label": "regress", "file_type": "code", "type": "package", "ecosystem": "go", "source_file": "tools/regress/go.mod", "source_location": "L1"}], "edges": []}

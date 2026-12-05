@@ -19,6 +19,7 @@
 #include "Selection.h"
 #include "AIChatCommon.h"
 #include "AIChatPanel.h"
+#include "AIChatAPI.h"
 #include "Translations.h"
 #include "Theme.h"
 #include "SelectionTranslate.h"
@@ -122,6 +123,9 @@ static Str BackendLogName(AIChatBackend backend) {
     }
     if (backend == AIChatBackend::AntiGravity) {
         return StrL("antigravity");
+    }
+    if (backend == AIChatBackend::CustomAPI) {
+        return StrL("customai");
     }
     return StrL("ai");
 }
@@ -467,6 +471,9 @@ Str BackendDisplayName(AIChatBackend backend) {
     if (backend == AIChatBackend::AntiGravity) {
         return StrL("Antigravity");
     }
+    if (backend == AIChatBackend::CustomAPI) {
+        return StrL("Custom AI");
+    }
     return StrL("AI");
 }
 
@@ -474,8 +481,53 @@ static void LogTranslation(AIChatBackend backend, Str direction, Str text) {
     logf("selection-translate %s %s: %s\n", BackendLogName(backend), direction, text);
 }
 
+// Builds the Custom AI translation request. Reads gSettings, so call it on the UI thread.
+AIChatAPIRequest* NewCustomAITranslateRequest(Str srcLang, Str dstLang, Str text, Str& error) {
+    // the selected text goes to an external service: honor the admin restrictions
+    if (!IsAIChatAllowed()) {
+        error = str::Dup(Tr("AI features are disabled by the administrator."));
+        return nullptr;
+    }
+    TempStr prompt = BuildTranslationPromptTemp(srcLang, dstLang, text);
+    LogTranslation(AIChatBackend::CustomAPI, StrL(">>> dstLang"), dstLang);
+    LogTranslation(AIChatBackend::CustomAPI, StrL(">>> prompt"), prompt);
+    return AIChatNewAPIRequestSync(prompt, error);
+}
+
+// Runs and releases a request from NewCustomAITranslateRequest. Safe on any thread.
+bool RunCustomAITranslateRequest(AIChatAPIRequest* request, Str& msgOut) {
+    Str reply;
+    Str error;
+    if (!AIChatRunAPIRequestSync(request, reply, error)) {
+        msgOut = error;
+        LogTranslation(AIChatBackend::CustomAPI, StrL("<<< error"), msgOut);
+        return false;
+    }
+    Str trimmed = reply;
+    str::TrimWSInPlace(trimmed, str::TrimOpt::Both);
+    if (len(trimmed) == 0) {
+        str::Free(reply);
+        msgOut = str::Dup(Tr("Translation response did not contain text."));
+        return false;
+    }
+    msgOut = str::Dup(trimmed);
+    str::Free(reply);
+    return true;
+}
+
+static bool RunCustomAITranslation(Str srcLang, Str dstLang, Str text, Str& msgOut) {
+    AIChatAPIRequest* request = NewCustomAITranslateRequest(srcLang, dstLang, text, msgOut);
+    if (!request) {
+        return false;
+    }
+    return RunCustomAITranslateRequest(request, msgOut);
+}
+
 // Runs the backend's CLI on `text` and returns the translation, or an error message, in msgOut.
 bool RunTranslation(AIChatBackend backend, Str srcLang, Str dstLang, Str text, Str& msgOut) {
+    if (backend == AIChatBackend::CustomAPI) {
+        return RunCustomAITranslation(srcLang, dstLang, text, msgOut);
+    }
     TempStr exePath = FindBackendExecutableTemp(backend);
     if (len(exePath) == 0) {
         msgOut = str::Dup(Tr("The selected AI CLI is not installed."));
@@ -537,7 +589,7 @@ bool RunTranslation(AIChatBackend backend, Str srcLang, Str dstLang, Str text, S
 
 bool EngineIsAI(TranslateEngine engine) {
     return engine == TranslateEngine::Grok || engine == TranslateEngine::Claude || engine == TranslateEngine::Codex ||
-           engine == TranslateEngine::AntiGravity;
+           engine == TranslateEngine::AntiGravity || engine == TranslateEngine::CustomAI;
 }
 
 AIChatBackend BackendFromEngine(TranslateEngine engine) {
@@ -550,6 +602,9 @@ AIChatBackend BackendFromEngine(TranslateEngine engine) {
     if (engine == TranslateEngine::AntiGravity) {
         return AIChatBackend::AntiGravity;
     }
+    if (engine == TranslateEngine::CustomAI) {
+        return AIChatBackend::CustomAPI;
+    }
     return AIChatBackend::Grok;
 }
 
@@ -561,6 +616,7 @@ Str EngineDisplayName(TranslateEngine engine) {
         case TranslateEngine::Claude:
         case TranslateEngine::Codex:
         case TranslateEngine::AntiGravity:
+        case TranslateEngine::CustomAI:
             return BackendDisplayName(BackendFromEngine(engine));
         default:
             return StrL("Google");
@@ -568,6 +624,10 @@ Str EngineDisplayName(TranslateEngine engine) {
 }
 
 bool IsEngineAvailable(TranslateEngine engine) {
+    // offered once a provider is configured; a missing key or model is reported when translating
+    if (engine == TranslateEngine::CustomAI) {
+        return IsAIChatAllowed() && gSettings && !str::IsEmptyOrWhiteSpace(gSettings->customAI.baseURL);
+    }
     if (EngineIsAI(engine)) {
         return IsBackendInstalled(BackendFromEngine(engine));
     }
