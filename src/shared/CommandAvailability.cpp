@@ -159,6 +159,7 @@ uintptr_t disableIfNoSelection[] = {
     CmdFindNextSel,
     CmdFindPrevSel,
     CmdTranslateSelection,
+    CmdTranslateSelectionNow,
     CmdTranslateSelectionWithDeepL,
     CmdTranslateSelectionWithGoogle,
     CmdTranslateSelectionWithGrokBuild,
@@ -179,6 +180,7 @@ static const i32 removeIfNoExtractedText[] = {
     CmdFindNextSel,
     CmdFindPrevSel,
     CmdTranslateSelection,
+    CmdTranslateSelectionNow,
     CmdTranslateSelectionWithGoogle,
     CmdTranslateSelectionWithDeepL,
     CmdTranslateSelectionWithGrokBuild,
@@ -256,6 +258,7 @@ static const i32 removeIfNoPrefsPerms[] = {
 
 static const i32 removeIfNoCopyPerms[] = {
     CmdTranslateSelection,
+    CmdTranslateSelectionNow,
     CmdShowSelectedText,
     CmdTranslateSelectionWithGoogle,
     CmdTranslateSelectionWithDeepL,

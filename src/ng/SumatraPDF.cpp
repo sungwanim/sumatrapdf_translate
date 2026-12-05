@@ -7501,6 +7501,7 @@ void ExecuteCmd(MainWindow* win, int cmdId) {
             break;
 
         case CmdTranslateSelection:
+        case CmdTranslateSelectionNow:
             ShowSelectionTranslateDialog(tab, TranslateEngine::Default);
             break;
 

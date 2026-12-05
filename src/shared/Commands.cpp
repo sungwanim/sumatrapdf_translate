@@ -441,6 +441,7 @@ const CommandInfo gCommands[] = {
     {CmdToggleSidebar, "CmdToggleSidebar\0", StrL("Toggle Sidebar")},
     {CmdReportBug, "CmdReportBug\0", StrL("Report Bug")},
     {CmdRequestFeature, "CmdRequestFeature\0", StrL("Request Feature")},
+    {CmdTranslateSelectionNow, "CmdTranslateSelectionNow\0", StrL("Translate Selection Now")},
 };
 const int gCommandsCount = dimofi(gCommands);
 

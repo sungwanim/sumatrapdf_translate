@@ -12235,6 +12235,10 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
             break;
 
         case CmdTranslateSelection:
+            ShowSelectionTranslateDialog(tab, TranslateEngine::Default);
+            break;
+
+        case CmdTranslateSelectionNow:
             ShowSelectionTranslateDialog(tab, TranslateEngine::Default, TranslateStart::Immediately);
             break;
 

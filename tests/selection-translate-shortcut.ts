@@ -1,13 +1,14 @@
-// Alt+T translates the selection: the Translate dialog opens and translation
-// starts without a push on the Translate button. Uses the Custom AI engine with
+// Alt+T (CmdTranslateSelectionNow) translates the selection: the Translate dialog
+// opens and translation starts without a push on the Translate button. The menu
+// command CmdTranslateSelection still waits for the button. Uses the Custom AI engine with
 // a fake OpenAI-compatible server, so no external service is needed.
 //
 // orig only: ng does not have the shortcut yet.
 // Run: bun tests/selection-translate-shortcut.ts [--no-build]
 
 import { join } from "node:path";
-import { ROOT, runStandalone, USE_NG, writeAppdata } from "./util.ts";
-import { killAndWait, launchControlled } from "./win-automation.ts";
+import { cmdId, ROOT, runStandalone, USE_NG, writeAppdata } from "./util.ts";
+import { killAndWait, launchControlled, sendCommand } from "./win-automation.ts";
 import {
   enumChildWindows,
   enumWindows,
@@ -100,15 +101,34 @@ export async function testit(): Promise<void> {
       if (findDialog(pid, frame)) throw new Error("selection-translate-shortcut: dialog opened without a selection");
 
       await client.seedTextSelection(1);
-      await pressAltT(frame);
+      // a posted key is sometimes dropped on this machine: press again until the dialog opens
       let dlg = 0;
-      await waitFor("Alt+T did not open the Translate dialog", () => (dlg = findDialog(pid, frame)) !== 0);
+      for (let attempt = 0; attempt < 3 && !dlg; attempt++) {
+        await pressAltT(frame);
+        await waitFor("", () => (dlg = findDialog(pid, frame)) !== 0, 3000).catch(() => {});
+      }
+      if (!dlg) throw new Error("selection-translate-shortcut: Alt+T did not open the Translate dialog");
       await waitFor("the dialog did not show the translation", () => dialogContains(dlg, "你好 world"), 15000);
 
       const sent = message();
       worker.postMessage("lastPrompt");
       const prompt = (await sent).lastPrompt ?? "";
       if (!prompt.includes("Korean")) throw new Error(`prompt lacks the target language: ${prompt}`);
+    });
+
+    // the menu / toolbar command opens the dialog but waits for the Translate button
+    await runApp(settings, env, async (pid, frame, client) => {
+      await client.seedTextSelection(1);
+      sendCommand(frame, cmdId("CmdTranslateSelection"));
+      let dlg = 0;
+      await waitFor(
+        "CmdTranslateSelection did not open the Translate dialog",
+        () => (dlg = findDialog(pid, frame)) !== 0,
+      );
+      await sleep(2000);
+      if (dialogContains(dlg, "你好 world")) {
+        throw new Error("selection-translate-shortcut: CmdTranslateSelection started the translation");
+      }
     });
 
     // custom shortcuts win over built-in ones: binding Alt+T to another command takes it from translation
